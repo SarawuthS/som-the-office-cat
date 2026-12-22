@@ -1,5 +1,7 @@
-import { expect, test } from 'claude-code/testing'
-import { alarm, base, overlay, working } from './sprite'
+import { expect, mock, test } from 'claude-code/testing'
+import type { Act } from '../types'
+import { canAct, picture } from './sprite'
+import { NAP_MS, waitAct, workAct } from './wait'
 
 const PANE = {
   plugin: 'som-the-office-cat',
@@ -74,28 +76,94 @@ test('Thai text, and the sections settings turn off', { options: { language: 'th
   }
 })
 
-test('the alarm layer shows once context passes alarmAt', async ($, on) => {
+const catAlt = async (ui: { find: (q: { type: 'Svg' }) => Promise<{ props: { alt?: unknown } } | undefined> }) =>
+  (await ui.find({ type: 'Svg' }))?.props.alt
+
+test('Som sweats once context passes alarmAt', async ($, on) => {
   let percent = 90
   on('state.get', (_, e) => seed({ ...CONTEXT, percent })(_, e))
-  for (const [p, display] of [[90, 'flex'], [30, 'none']] as const) {
+  for (const [p, alt] of [[90, 'Office cat: context nearly full'], [30, 'Office cat: idle']] as const) {
     percent = p
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-    expect((await ui.find({ type: 'Box', key: 'layer-alarm' }))?.props.display).toBe(display)
+    expect(await catAlt(ui)).toBe(alt)
     await ui.unmount()
   }
 })
 
-test('catAlarm off keeps the alarm hidden', { options: { catAlarm: false } }, async ($, on) => {
+test('catAlarm off keeps Som calm', { options: { catAlarm: false } }, async ($, on) => {
   on('state.get', seed({ ...CONTEXT, percent: 95 }))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.find({ type: 'Box', key: 'layer-alarm' }))?.props.display).toBe('none')
+  expect(await catAlt(ui)).toBe('Office cat: idle')
   await ui.unmount()
 })
 
-test('every sprite layer has well-formed attributes', () => {
+test('the picture is an image: the interactive frame drops the PNG frames', async ($, on) => {
+  on('state.get', seed(CONTEXT))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const svgs = await ui.findAll({ type: 'Svg' })
+  expect(svgs.length).toBe(1)
+  expect(svgs[0]?.props.isInteractive).toBeUndefined()
+  await ui.unmount()
+})
+
+const POSES = ['idle', 'think', 'read', 'edit', 'bash', 'delegate', 'done'] as const
+const ACTS = ['glasses', 'groom', 'stretch', 'coffee', 'sleep', 'wake'] as const
+
+test('every picture is well formed and fits one Svg', () => {
   // 0.3.2 shipped fill=""#010101": every colour was lost and the cat drew black.
-  for (const svg of [base, working, alarm, ...(['idle', 'think', 'read', 'edit', 'bash', 'delegate', 'done'] as const).map(overlay)]) {
+  const all = POSES.flatMap(p => [picture(p, '', false), picture(p, '', true), ...ACTS.map(a => picture(p, a, false))])
+  for (const svg of all) {
     expect(svg).not.toMatch(/=""[^\s/>]/)
-    expect(svg).toMatch(/<path fill="#[0-9a-f]{6}"|<rect /)
+    expect(svg).toMatch(/href="data:image\/png;base64,|<path fill="#[0-9a-f]{6}"/)
+    expect(svg).not.toMatch(/undefined/)
+    expect(svg.length).toBeLessThan(131_073)
   }
+})
+
+test('a scene gives way to the alarm', () => {
+  expect(picture('idle', 'coffee', true)).toBe(picture('idle', '', true))
+})
+
+test('the wait: habits, then coffee and stretches, then a nap', () => {
+  const seen: (Act | '')[] = []
+  for (let ms = 0; ms <= NAP_MS; ms += 1000) {
+    const a = waitAct(ms)
+    if (a !== seen[seen.length - 1]) seen.push(a)
+  }
+  const round = ['coffee', '', 'stretch', ''] as const
+  expect(seen).toEqual(['', 'glasses', '', 'groom', '', ...round, ...round, ...round, ...round, 'sleep'])
+})
+
+test('a long run gets a sip, never a nap', () => {
+  expect(workAct(59_000)).toBe('')
+  expect(workAct(61_000)).toBe('coffee')
+  expect(workAct(90_000)).toBe('')
+  expect(workAct(9 * 60_000 + 30_000)).toBe('')
+})
+
+test('asleep after five minutes, startled awake by a message', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  on('command.register', () => ({ value: { command: 'som-the-office-cat' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  // A character without scenes waits in the still picture.
+  const scene = (act: Act, otherwise: string) => `Office cat: ${canAct(act) ? act : otherwise}`
+  const shown = async () => {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const alt = await catAlt(ui)
+    await ui.unmount()
+    return alt
+  }
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(10_000)
+  expect(await shown()).toBe('Office cat: idle')
+  await clock.advance(12_000)
+  expect(await shown()).toBe(scene('glasses', 'idle'))
+  await clock.advance(NAP_MS)
+  expect(await shown()).toBe(scene('sleep', 'idle'))
+  await $.turn.start({ turnId: 't1', text: 'hi' })
+  expect(await shown()).toBe(scene('wake', 'think'))
+  await clock.advance(6000)
+  expect(await shown()).toBe('Office cat: think')
 })

@@ -18,9 +18,12 @@ export type ContextStats = {
 }
 export type MonthlySpend = { used: number; limit: number; percent: number; currency: string }
 export type Pose = 'idle' | 'think' | 'read' | 'edit' | 'bash' | 'delegate' | 'done'
+// A small scene Som plays over a pose: while waiting for you, on a long run, or woken by your message.
+export type Act = 'glasses' | 'groom' | 'stretch' | 'coffee' | 'sleep' | 'wake'
+export type Acting = { name: Act | ''; at: number }
 
 declare module 'claude-code' {
   interface PluginState {
-    'som-the-office-cat': { pose: Shaped<Pose>; turn: Shaped<string>; since: Shaped<number>; context: Shaped<ContextStats | null> }
+    'som-the-office-cat': { pose: Shaped<Pose>; turn: Shaped<string>; since: Shaped<number>; act: Shaped<Acting>; context: Shaped<ContextStats | null> }
   }
 }

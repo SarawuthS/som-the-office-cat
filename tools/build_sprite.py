@@ -1,14 +1,16 @@
 """Build hooks/sprite.ts for the som-the-office-cat mod from a character file.
 
 Usage: python3 tools/build_sprite.py [--character characters/som.json] [--debug <dir>]
-  Writes ../hooks/sprite.ts (128x128 pixel SVG body + per-pose SMIL overlays).
+  Writes ../hooks/sprite.ts: one body per pose, and what is drawn on top of it.
+  A character file with "motion" (Som: tools/som_motion.py) gets hand-posed PNG
+  strips, with the waiting acts (coffee, stretch, nap...); any other gets the
+  still picture with small SMIL overlays, and no acts.
   --character names the character file (picture, eyes, paws, overlay offsets);
     see "Make your own character" in the README. Defaults to Som.
-  --debug also writes one static SVG per pose (animations frozen visible) for checking placement.
+  --debug also writes each picture as an animated SVG, to check in a browser.
 """
 import json
 import os
-import re
 import sys
 
 from PIL import Image
@@ -84,7 +86,7 @@ STEAM = shift('<g fill="#c9ced6" opacity="0.9">'
               '<animateTransform attributeName="transform" type="translate" values="0 0;1 -1;0 -2;-1 -1" '
               'dur="1.6s" calcMode="discrete" repeatCount="indefinite"/></g>', 'steam')
 
-# Drawn above every pose, so blinking also covers redrawn eyes (think).
+# On a still picture (no "motion"): steam and a blink.
 COMMON = f'{STEAM}<g opacity="0">{CLOSED}{blink_anim()}</g>'
 
 
@@ -242,7 +244,7 @@ POSES = {
               '<rect x="47" y="123" width="4" height="1" fill="#8fe39b">' + flash('0.8s') + '</rect>', 'screen')
         + shift('<rect x="113" y="90" width="3" height="2" fill="#8fe39b">' + flash('0.5s') + '</rect>', 'led')
     ),
-    'done': HAPPY + shift(sparkle(40, 14, '0s') + sparkle(100, 10, '0.2s') + sparkle(108, 40, '0.4s') + sparkle(30, 44, '0.6s'), 'sparkles'),
+    'done': shift(sparkle(40, 14, '0s') + sparkle(100, 10, '0.2s') + sparkle(108, 40, '0.4s') + sparkle(30, 44, '0.6s'), 'sparkles'),
     # A subagent is working: a paper plane flies off with the job.
     'delegate': shift(
         '<g><path d="M0 0L11 4L0 8L3 4Z" fill="#ffffff" stroke="#2e3245" stroke-width="1"/>'
@@ -254,13 +256,11 @@ POSES = {
     ),
 }
 
-# Context nearly full: wide eyes, a sweat drop and a red "!", drawn above
-# every pose (its eyes cover the blink and the look at the monitor).
+# Context nearly full: a sweat drop and a red "!" on top, over a body with wide eyes.
 WIDE = ''.join(f'<rect x="{x}" y="{EYE_Y}" width="8" height="7" fill="{SKIN}"/>'
                f'<rect x="{x + 1}" y="{EYE_Y}" width="6" height="6" fill="#ffffff"/>'
                f'<rect x="{x + 3}" y="{EYE_Y + 2}" width="2" height="2" fill="{INK}"/>' for x in EYE_XS)
-ALARM = (WIDE
-         + shift('<g fill="#7cc6f2"><rect x="46" y="40" width="1" height="1"/><rect x="45" y="41" width="3" height="3"/>'
+ALARM = (shift('<g fill="#7cc6f2"><rect x="46" y="40" width="1" height="1"/><rect x="45" y="41" width="3" height="3"/>'
          '<rect x="46" y="44" width="1" height="1"/>'
          '<animateTransform attributeName="transform" type="translate" values="0 0;0 1;0 2;0 3" '
          'dur="1.2s" calcMode="discrete" repeatCount="indefinite"/></g>', 'sweat')
@@ -269,61 +269,88 @@ ALARM = (WIDE
 
 
 # While working (think/read/edit/bash/delegate) the cat looks at the monitor
-# and its hands move. One shared layer, under each pose's overlay, so the pane
-# carries it once (~38k chars) instead of once per pose.
+# and its hands move: one body, under each pose's overlay.
 WORKING_POSES = ('think', 'read', 'edit', 'bash', 'delegate')
+# What the host takes for one Svg, in characters.
+LIMIT = 131072
+
+
+def bodies():
+    """Pose body -> SVG markup, and how long each act that plays once lasts (ms)."""
+    if CFG.get('motion') == 'som':
+        import som_motion as m
+        m.check()
+        return {k: m.strip(k) for k in m.STRIPS}, {k: round(m.seconds(k) * 1000) for k in m.ONCE}
+    base = base_paths()
+    work = base + look_right() + hands() + COMMON
+    return {'idle': base + COMMON, 'work': work, 'done': base + HAPPY + STEAM,
+            'alarm': base + WIDE + STEAM, 'alarmWork': work + WIDE}, {}
+
+
+def layers(found, pose, act='', alarmed=False):
+    """The markup the pane draws, as `picture` in sprite.ts composes it."""
+    working = pose in WORKING_POSES
+    if alarmed:
+        return found['alarmWork' if working else 'alarm'] + POSES[pose] + ALARM
+    if act in found:
+        return found[act] + (POSES[pose] if working else '')
+    return found['work' if working else 'done' if pose == 'done' else 'idle'] + POSES[pose]
+
+
+def wrap(body, size=''):
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {N} {N}"{size} shape-rendering="crispEdges">{body}</svg>'
 
 
 def main():
-    base = base_paths()
-    working = look_right() + hands()
+    found, once = bodies()
     out = os.path.join(ROOT, 'hooks', 'sprite.ts')
     esc = lambda s: s.replace('\\', '\\\\').replace('`', '\\`').replace('${', '\\${')
     lines = [
         f'// Generated by tools/build_sprite.py from {os.path.relpath(CHARACTER, ROOT)} ({CFG["image"]}); do not edit by hand.',
-        '// Plain SVG markup in template strings: the picture as one <path> per colour,',
-        '// and per-pose overlays animated with SMIL. Nothing here runs; the pane draws it.',
-        "import type { Pose } from '../types'",
-        f'const BASE = `{esc(base)}`',
-        f'const COMMON = `{esc(COMMON)}`',
-        f'const WORKING = `{esc(working)}`',
-        'const POSES: Record<Pose, string> = {',
+        '// SVG markup in template strings. A body is the whole picture for a pose: a strip of',
+        '// PNG frames stepped with SMIL. ON_TOP is what a pose adds (bubble, magnifier...).',
+        '// Nothing here runs; the pane draws it as an image.',
+        "import type { Act, Pose } from '../types'",
+        "type Body = Act | 'idle' | 'work' | 'done' | 'alarm' | 'alarmWork'",
+        'const BODY: Partial<Record<Body, string>> = {',
+        *[f'  {k}: `{esc(v)}`,' for k, v in found.items()],
+        '}',
+        'const ON_TOP: Record<Pose, string> = {',
         *[f'  {k}: `{esc(v)}`,' for k, v in POSES.items()],
         '}',
-        f'const OPEN = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {N} {N}" shape-rendering="crispEdges">`',
-        '// The still picture, drawn once as an image.',
-        'export const base = `${OPEN}${BASE}</svg>`',
-        '// What moves for a pose, on a transparent canvas laid over the base.',
-        'export const overlay = (pose: Pose) => `${OPEN}${POSES[pose]}${COMMON}</svg>`',
-        '// Eyes on the monitor and moving hands, shown under the overlay while working.',
-        'export const working = `${OPEN}${WORKING}</svg>`',
-        '// Context nearly full: drawn above whatever pose is showing.',
-        f'export const alarm = `${{OPEN}}{esc(ALARM)}</svg>`',
+        f'const ALARM = `{esc(ALARM)}`',
+        '// How long an act that plays once lasts, in ms; it then holds its last frame.',
+        f'export const ACT_MS: Partial<Record<Act, number>> = {json.dumps(once)}',
         f"export const isWorking = (pose: Pose) => {' || '.join(f'pose === {chr(39)}{p}{chr(39)}' for p in WORKING_POSES)}",
-        '// Base and overlay in one picture (previews).',
-        'export const sprite = (pose: Pose) =>',
-        '  `${OPEN}${BASE}${isWorking(pose) ? WORKING : \'\'}${POSES[pose]}${COMMON}</svg>`',
+        '// Whether the character has the picture for an act (one without "motion" has none).',
+        'export const canAct = (act: Act) => BODY[act] !== undefined',
+        '// One picture per state. A new source starts its animation from the first frame.',
+        "export const picture = (pose: Pose, act: Act | '', alarmed: boolean) => {",
+        '  const working = isWorking(pose)',
+        "  const acting = !alarmed && act !== '' ? BODY[act] : undefined",
+        "  const body = acting ?? BODY[alarmed ? (working ? 'alarmWork' : 'alarm') : working ? 'work' : pose === 'done' ? 'done' : 'idle']",
+        "  const top = acting !== undefined && !working ? '' : ON_TOP[pose]",
+        f'  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {N} {N}" shape-rendering="crispEdges">${{body}}${{top}}${{alarmed ? ALARM : \'\'}}</svg>`',
+        '}',
         '',
     ]
     open(out, 'w').write('\n'.join(lines))
-    wrap = lambda body: (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {N} {N}" '
-                         f'shape-rendering="crispEdges">{body}</svg>')
-    full = lambda k: base + (working if k in WORKING_POSES else '') + POSES[k] + COMMON
-    sizes = {'base': len(wrap(base)), 'working': len(wrap(working)), 'alarm': len(wrap(ALARM)),
-             **{k: len(wrap(v + COMMON)) for k, v in POSES.items()}}
-    # Every layer must be well-formed SVG: a broken attribute draws black or nothing.
+    acts = [k for k in found if k not in ('idle', 'work', 'done', 'alarm', 'alarmWork')]
+    drawn = {**{p: layers(found, p) for p in POSES}, **{f'alarm-{p}': layers(found, p, alarmed=True) for p in POSES},
+             **{a: layers(found, 'idle', a) for a in acts}, 'coffee-bash': layers(found, 'bash', 'coffee')}
+    # Every picture must be well-formed SVG (a broken attribute draws black or
+    # nothing) and fit what the host takes for one Svg.
     from xml.etree import ElementTree
-    for name, body in [('base', base), ('working', working), ('alarm', ALARM), *[(k, v + COMMON) for k, v in POSES.items()]]:
-        ElementTree.fromstring(wrap(body))
-    print('wrote', out, 'pane total chars', sum(sizes.values()), sizes)
+    sizes = {k: len(wrap(v)) for k, v in drawn.items()}
+    for k, v in drawn.items():
+        ElementTree.fromstring(wrap(v))
+        assert sizes[k] <= LIMIT, f'{k}: {sizes[k]} characters, over the {LIMIT} one Svg may have'
+    print('wrote', out, os.path.getsize(out), 'bytes; largest picture', max(sizes.values()), sizes)
     if '--debug' in sys.argv:
         d = sys.argv[sys.argv.index('--debug') + 1]
         os.makedirs(d, exist_ok=True)
-        for k in [*POSES, 'alarm']:
-            s = wrap(full('think') + ALARM) if k == 'alarm' else wrap(full(k))
-            s = re.sub(r'<animate[^>]*/>', '', s).replace('opacity="0"', 'opacity="1"')
-            s = s.replace('<svg ', '<svg width="512" height="512" ', 1)
-            open(os.path.join(d, f'pose-{k}.svg'), 'w').write(s)
+        for k, v in drawn.items():
+            open(os.path.join(d, f'pose-{k}.svg'), 'w').write(wrap(v, ' width="512" height="512"'))
 
 
 if __name__ == '__main__':

@@ -1,6 +1,7 @@
 {
   "name": "Som",
   "image": "assets/office-cat.png",
+  "motion": "som",
   "eyes": {
     "left": [55, 35],
     "right": [74, 35],

@@ -2,8 +2,7 @@
 
 Usage: python3 tools/make_demo_gif.py
 Needs Pillow and Playwright with a Chromium (or Chrome) browser. Each pose is
-the pane's own layers (base, working, overlay) with their SMIL animation
-stepped frame by frame, so the GIF shows the real blinking, typing and steam.
+the picture the pane draws, with its SMIL animation stepped frame by frame.
 """
 import io
 import os
@@ -19,22 +18,30 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'assets', 'demo.gif')
 SIZE = 256          # cat picture, pixels
 STEP = 0.1          # seconds between frames
-SECONDS = {'idle': 2.0, 'think': 2.0, 'read': 2.0, 'edit': 2.0, 'bash': 2.0, 'delegate': 2.0, 'alarm': 2.0, 'done': 2.5}
+SECONDS = {'think': 2.0, 'read': 1.6, 'edit': 2.0, 'bash': 1.6, 'delegate': 1.6, 'done': 1.6, 'idle': 1.6,
+           'glasses': 4.4, 'groom': 4.7, 'coffee': 7.2, 'stretch': 5.0, 'sleep': 6.0, 'wake': 2.7, 'alarm': 1.6}
 LABELS = {
     'idle': 'idle', 'think': 'thinking', 'read': 'reading files', 'edit': 'editing code',
     'bash': 'running a command', 'delegate': 'subagent at work',
     'alarm': 'context nearly full!', 'done': 'done!',
+    'glasses': 'waiting for you', 'groom': 'waiting for you', 'coffee': 'coffee break', 'stretch': 'stretching',
+    'sleep': 'a long wait...', 'wake': 'you are back!',
 }
 BG = (246, 243, 238)
 INK = (60, 52, 46)
 
 
+FOUND = b.bodies()[0]
+
+
 def svg(pose):
-    if pose == 'alarm':  # the alarm layer over a working pose, as the pane stacks it
-        return svg('edit').replace('</svg>', b.ALARM + '</svg>')
-    body = b.base_paths() + ((b.look_right() + b.hands()) if pose in b.WORKING_POSES else '') + b.POSES[pose] + b.COMMON
-    return (f'<svg id="s" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {b.N} {b.N}" width="{SIZE}" height="{SIZE}" '
-            f'shape-rendering="crispEdges">{body}</svg>')
+    if pose == 'alarm':
+        body = b.layers(FOUND, 'edit', alarmed=True)
+    elif pose in b.POSES:
+        body = b.layers(FOUND, pose)
+    else:
+        body = b.layers(FOUND, 'idle', pose)
+    return b.wrap(body, f' id="s" width="{SIZE}" height="{SIZE}"')
 
 
 def font(px):
@@ -56,6 +63,8 @@ def main():
             browser = p.chromium.launch(channel='chrome')
         page = browser.new_page(viewport={'width': SIZE, 'height': SIZE})
         for pose, secs in SECONDS.items():
+            if pose not in b.POSES and pose != 'alarm' and pose not in FOUND:
+                continue  # a character without that scene
             page.set_content(f'<body style="margin:0;background:rgb{BG}">{svg(pose)}</body>')
             page.evaluate('document.getElementById("s").pauseAnimations()')
             for i in range(round(secs / STEP)):

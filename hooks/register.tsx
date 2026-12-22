@@ -1,12 +1,12 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, Register } from 'claude-code'
-import type { ContextStats, MonthlySpend, Pose } from '../types'
-import { alarm, base, isWorking, overlay, working } from './sprite'
+import type { Act, Acting, ContextStats, MonthlySpend, Pose } from '../types'
+import { ACT_MS, canAct, isWorking, picture } from './sprite'
 import { type Lang, TEXT, type Words } from './text'
+import { WATCH_MS, waitAct, workAct } from './wait'
 
 const PANE = 'som-the-office-cat'
 const DONE_MS = 8000
-const WATCH_MS = 2000
 // A main turn with no event for this long is treated as gone (no turn.complete came).
 const STALE_MS = 10 * 60 * 1000
 // What the cat is doing, driven by this session's turn and tool events.
@@ -17,6 +17,9 @@ const pose = atom({ plugin: 'som-the-office-cat', key: 'pose' } as const, 'idle'
 // The main turn in progress ('' when none) and when the pose last changed.
 const turn = atom({ plugin: 'som-the-office-cat', key: 'turn' } as const, '', { shape: 'turn-1' })
 const since = atom({ plugin: 'som-the-office-cat', key: 'since' } as const, 0, { shape: 'since-1' })
+// The scene Som plays over the pose ('' when none) and when it began.
+const act = atom({ plugin: 'som-the-office-cat', key: 'act' } as const, { name: '', at: 0 } as Acting, { shape: 'act-1' })
+const WAKE_MS = ACT_MS.wake ?? 0
 
 // The person's choices from the plugin's settings (`userConfig` in
 // plugin.json); `register` reads them again on every reload.
@@ -40,7 +43,20 @@ let words: Words = TEXT.en
 
 const setPose = async ($: EngineInterface, p: Pose) => {
   await update($, pose, () => p)
-  await update($, since, () => Date.now())
+  const at = await $.clock.now()
+  await update($, since, () => at)
+  // Whatever Som was playing gives way to the news, but waking up plays out.
+  if (!(await isWaking($, at))) await setAct($, '')
+}
+
+const setAct = async ($: EngineInterface, name: Act | '') => {
+  if ((await read($, act)).name === name || (name !== '' && !canAct(name))) return
+  const at = await $.clock.now()
+  await update($, act, () => ({ name, at }))
+}
+const isWaking = async ($: EngineInterface, now: number) => {
+  const a = await read($, act)
+  return a.name === 'wake' && now - a.at < WAKE_MS
 }
 
 // The context window by category, as the app's Context panel shows it. Counted
@@ -135,9 +151,6 @@ const money = (n: number, currency: string) => `${SYMBOLS[currency] ?? `${curren
 const NAME_CHARS = 20
 const short = (name: string) => (name.length > NAME_CHARS ? `${name.slice(0, NAME_CHARS - 1)}…` : name)
 
-const POSES: Pose[] = ['idle', 'think', 'read', 'edit', 'bash', 'delegate', 'done']
-const OVERLAYS = Object.fromEntries(POSES.map(p => [p, overlay(p)])) as Record<Pose, string>
-
 const toolPose = (tool: string): Pose => {
   if (tool === 'Read' || tool === 'Grep' || tool === 'Glob' || tool === 'WebFetch' || tool === 'WebSearch') return 'read'
   if (tool === 'Edit' || tool === 'Write' || tool === 'NotebookEdit') return 'edit'
@@ -156,6 +169,8 @@ export const register: Register = (on, options) => {
       description: 'Show Som, the office cat, in a pane',
     })
     void countContext($, false).catch(() => {})
+    // The wait is counted from now: a session opened again is not a nap.
+    if ((await read($, turn).catch(() => '')) === '') await setPose($, 'idle').catch(() => {})
     void $.ui.open({ id: PANE, title: words.title }).catch(() => {})
     // Watchdog: back to idle once no main turn is running and `done` has been
     // shown long enough. Survives reloads (a `clock.after` from an old module
@@ -163,15 +178,13 @@ export const register: Register = (on, options) => {
     $.clock.every(WATCH_MS, () => {
       void (async () => {
         const t = await $.clock.now()
-        const active = await read($, turn)
+        const still = t - (await read($, since))
+        if ((await read($, turn)) !== '' && still > STALE_MS) await update($, turn, () => '')
+        const running = (await read($, turn)) !== ''
         const p = await read($, pose)
-        if (active !== '' && t - (await read($, since)) > STALE_MS) {
-          await update($, turn, () => '')
-        } else if (active !== '') return
-        if (p === 'idle') return
-        if (p !== 'done' || t - (await read($, since)) >= DONE_MS) {
-          await update($, pose, () => 'idle')
-        }
+        if (!running && p !== 'idle' && (p !== 'done' || still >= DONE_MS)) await update($, pose, () => 'idle')
+        if (await isWaking($, t)) return
+        await setAct($, running ? workAct(still) : (await read($, pose)) === 'idle' ? waitAct(still) : '')
       })().catch(() => {})
     })
     return next(e)
@@ -185,6 +198,12 @@ export const register: Register = (on, options) => {
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       await update($, turn, () => e.turnId).catch(() => {})
+      if ((await read($, act).catch(() => undefined))?.name === 'sleep') {
+        await setAct($, 'wake').catch(() => {})
+        $.clock.after(WAKE_MS, () => {
+          void setAct($, '').catch(() => {})
+        })
+      }
       await setPose($, 'think').catch(() => {})
     }
     return next(e)
@@ -217,36 +236,22 @@ export const register: Register = (on, options) => {
     const { Box, Text } = els
     const Svg = 'Svg' in els ? els.Svg : undefined
     const now = await read($, pose)
+    const playing = (await read($, act)).name
     const ctx = await read($, context)
-    // Context nearly full (or compaction due): the alarm layer goes on top.
+    // Context nearly full (or compaction due): Som sweats, and plays no scene.
     const alarmed = cfg.catAlarm && ctx !== null
       && (ctx.percent >= cfg.alarmAt || (ctx.compactAt !== undefined && ctx.tokens >= ctx.compactAt))
 
     return (
       <Box flexDirection="column">
         {Svg !== undefined && (
-          // One centring row holds every layer: the base in the flow (so the
-          // stack takes its height; an empty Box or a blank picture took none in
-          // the desktop pane) and the overlays absolute over it, spanning the
-          // same row. Overlays spanning an outer box instead sat ~28 px to the
-          // right of the base on desktop. Box sizes are character cells, not
-          // pixels: a `width={192}` box is far wider than the pane.
-          <Box position="relative" flexDirection="row" justifyContent="center">
-            <Svg source={base} alt="Office cat at a desk" width={192} height={192} isInteractive />
-            {/* Only the small moving layer per pose changes; every overlay stays
-                mounted and only the shown one is displayed: swapping a frame's
-                source reloads it, which flickers. Six full pictures (~430k
-                chars) did not draw. */}
-            {[
-              { key: 'working', source: working, alt: 'Office cat working', shown: isWorking(now) },
-              ...POSES.map(p => ({ key: p, source: OVERLAYS[p], alt: `Office cat: ${p}`, shown: p === now })),
-              { key: 'alarm', source: alarm, alt: 'Office cat: context nearly full', shown: alarmed },
-            ].map(l => (
-              <Box key={`layer-${l.key}`} position="absolute" top={0} left={0} right={0} flexDirection="row" justifyContent="center"
-                display={l.shown ? 'flex' : 'none'}>
-                <Svg source={l.source} alt={l.alt} width={192} height={192} isInteractive />
-              </Box>
-            ))}
+          // One whole picture per state, as an image: the desktop's interactive
+          // frame drops <image> and every data: picture, an <img> keeps both and
+          // still plays SMIL. A new source starts from its first frame. Box
+          // sizes are character cells, not pixels.
+          <Box flexDirection="row" justifyContent="center">
+            <Svg source={picture(now, playing, alarmed)} width={192} height={192}
+              alt={`Office cat: ${alarmed ? 'context nearly full' : playing === '' ? now : playing}`} />
           </Box>
         )}
         {ctx !== null && (

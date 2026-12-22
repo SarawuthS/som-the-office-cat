@@ -1,6 +1,6 @@
 # Som the office cat
 
-[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![version 0.3.3](https://img.shields.io/badge/version-0.3.3-orange.svg)](CHANGELOG.md) [![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-d97757.svg)](#install) [ภาษาไทย](#ส้ม-แมวออฟฟิศ-ภาษาไทย)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![version 0.4.0](https://img.shields.io/badge/version-0.4.0-orange.svg)](CHANGELOG.md) [![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-d97757.svg)](#install) [ภาษาไทย](#ส้ม-แมวออฟฟิศ-ภาษาไทย)
 
 A Claude Code mod: a pane beside the chat where Som, a pixel office cat in glasses, acts out what Claude is doing, with your session's context, usage limits and cost underneath.
 
@@ -14,7 +14,8 @@ Tried on a subscription account (macOS) and an Enterprise account (Windows). Det
 
 ## What it shows
 
-- **Som's poses** follow the session: `think` (thought bubble), `read` (magnifier, for Read/Grep/Glob/WebFetch/WebSearch), `edit` (keys and code light up, for Edit/Write), `bash` (terminal on the tablet), `delegate` (a paper plane flies off while a subagent works, for Agent), `done` (happy eyes and sparkles for 8 s after a turn ends), then `idle`. While working Som looks at the monitor, types and moves the mouse. Som blinks and the coffee steams in every pose.
+- **Som's poses** follow the session: `think` (thought bubble), `read` (magnifier, for Read/Grep/Glob/WebFetch/WebSearch), `edit` (keys and code light up, for Edit/Write), `bash` (terminal on the tablet), `delegate` (a paper plane flies off while a subagent works, for Agent), `done` (happy eyes and sparkles for 8 s after a turn ends), then `idle`. While working Som looks at the monitor, types and moves the mouse. Som blinks and the coffee steams.
+- **Waiting for you,** Som keeps busy: pushes his glasses up and washes his face in the first minute, then drinks coffee and stretches by turns, and naps from five minutes on until your message startles him awake. When one step runs for over a minute he takes a sip, but never sleeps.
 - **Context:** % of the window used, tokens / window, a bar that stretches with the pane (each category in its colour, the autocompact buffer, free space), tokens added by the last turn, distance to auto-compact, and one row per category. The header turns amber at 70 % and red at 85 %; from 85 %, or when auto-compact is due, Som sweats with wide eyes and a red !.
 - **Usage limits** (subscription accounts): 5-hour and 7-day % with reset times. Hidden when your account reports none.
 - **Session cost:** what this session has cost so far at API list prices, the same figure as `/cost`. On a subscription plan this is not what you are billed, and the pane says so. Hidden where the host keeps no figure.
@@ -62,9 +63,10 @@ The pane opens when a session starts; if it does not, type `/som-the-office-cat`
 ## Develop
 
 - `hooks/register.tsx` — hooks, state and the pane. `hooks/text.ts` — the pane's words in each language. `types/index.d.ts` — the state contract.
-- `hooks/sprite.ts` — generated SVG layers. Regenerate from `assets/office-cat.png` with `python3 tools/build_sprite.py [--debug <dir>]` (needs Pillow); change the overlays in the script, not `sprite.ts`.
+- `hooks/wait.ts` — which scene plays after how long.
+- `hooks/sprite.ts` — generated pictures, one body per pose. Regenerate from `assets/office-cat.png` with `python3 tools/build_sprite.py [--debug <dir>]` (needs Pillow); change the overlays in the script, not `sprite.ts`. `tools/som_motion.py` poses Som frame by frame: the picture cut into parts, moved by joint.
 - `hooks/pane.test.tsx` — mounts the pane on every surface with seeded statistics.
-- `tools/make_demo_gif.py` — renders `assets/demo.gif` from the same layers the pane draws (needs Pillow and Playwright).
+- `tools/make_demo_gif.py` — renders `assets/demo.gif` from the same pictures the pane draws (needs Pillow and Playwright).
 - `assets/office-cat.png` — Som's original picture, made with an AI image tool.
 
 ```
@@ -82,11 +84,11 @@ Run a working copy with `claude --plugin-dir <this folder>`.
 Som is built from `assets/office-cat.png` and `characters/som.json`. To use your own picture, fork this repository, then:
 
 1. Draw or generate a square picture of a character at a desk, with a transparent background; it is shrunk to 128 × 128, so keep it simple and bold. Put it in `assets/`.
-2. Copy `characters/som.json` to `characters/<name>.json` and set `image`. Place the eyes: `left` and `right` are each eye's top-left in the 128 grid (an 8 × 7 box), `skin` the colour around them, `ink` the pupil colour, `lens` what fills the space when the eyes look right (`look` pixels; `0` keeps them still). Set `paws` to the boxes of the paw on the keyboard, the paw on the mouse and the mouse, or `null` to keep the hands still.
+2. Copy `characters/som.json` to `characters/<name>.json`, set `image` and take out `motion` (Som's own scenes, cut for his picture: yours gets the still picture with moving hands, eyes and overlays). Place the eyes: `left` and `right` are each eye's top-left in the 128 grid (an 8 × 7 box), `skin` the colour around them, `ink` the pupil colour, `lens` what fills the space when the eyes look right (`look` pixels; `0` keeps them still). Set `paws` to the boxes of the paw on the keyboard, the paw on the mouse and the mouse, or `null` to keep the hands still.
 3. Build and check: `python3 tools/build_sprite.py --character characters/<name>.json --debug /tmp/poses`, then open the SVGs in `/tmp/poses` in a browser. Move any overlay that sits in the wrong place with `offsets` (pixels; `bubble`, `magnifier`, `keys`, `screen`, `led`, `sparkles`, `plane`, `sweat`, `exclaim`, `steam`) and build again.
 4. `claude plugin test .`, then `claude --plugin-dir .` to see it in the pane, and `python3 tools/make_demo_gif.py --character characters/<name>.json` for your own GIF.
 
-Keep the picture's total SVG small: the build prints `pane total chars`, and around 110k draws in the desktop pane; more colours or detail push it up.
+Each picture must fit in 131,072 characters, the most one `Svg` may have; the build stops if one does not.
 
 ## Troubleshooting
 
@@ -96,7 +98,7 @@ Keep the picture's total SVG small: the build prints `pane total chars`, and aro
 - **No Usage limits.** Only subscription accounts have 5-hour/7-day windows; accounts without them (such as Enterprise) can show Monthly spend instead.
 - **No Monthly spend.** It needs a first-party sign-in with extra usage turned on, and appears after the first turn ends. Bedrock, Vertex and gateway logins never show it.
 
-Notes from building it, in case you change the pane: Box sizes are character cells, not pixels; the pane accepts only whole-number `%` widths and `flexGrow` up to 10000, and one refused prop drops the whole pane; keep the total SVG markup small (about 110k characters draws, 430k did not); changing an interactive `Svg`'s `source` reloads its frame and flickers, so every pose stays mounted and only `display` changes; layers must centre in the same row or they drift apart.
+Notes from building it, in case you change the pane: Box sizes are character cells, not pixels; the pane accepts only whole-number `%` widths and `flexGrow` up to 10000, and one refused prop drops the whole pane; an interactive `Svg` drops `<image>` and `data:` pictures, so the cat is drawn without `isInteractive`, as an image, where SMIL still plays; a new `source` starts its animation from the first frame.
 
 ## Privacy
 
@@ -123,7 +125,8 @@ mod สำหรับ Claude Code: pane ข้างแชทที่มี "�
 
 ## สิ่งที่แสดง
 
-- **ท่าของส้ม** เปลี่ยนตาม session: `think` (ฟองความคิด), `read` (แว่นขยาย เมื่อใช้ Read/Grep/Glob/WebFetch/WebSearch), `edit` (คีย์บอร์ดกับโค้ดสว่างขึ้น เมื่อใช้ Edit/Write), `bash` (จอ terminal บนแท็บเล็ต), `delegate` (เครื่องบินกระดาษบินออกไประหว่างที่ subagent ทำงาน เมื่อใช้ Agent), `done` (ยิ้มตาปิดพร้อมประกายดาว 8 วินาทีหลังจบ turn) แล้วกลับเป็น `idle` ระหว่างทำงานส้มจะมองจอ พิมพ์คีย์บอร์ด และเลื่อนเมาส์ ทุกท่าส้มกะพริบตาและมีไอลอยจากแก้วกาแฟ
+- **ท่าของส้ม** เปลี่ยนตาม session: `think` (ฟองความคิด), `read` (แว่นขยาย เมื่อใช้ Read/Grep/Glob/WebFetch/WebSearch), `edit` (คีย์บอร์ดกับโค้ดสว่างขึ้น เมื่อใช้ Edit/Write), `bash` (จอ terminal บนแท็บเล็ต), `delegate` (เครื่องบินกระดาษบินออกไประหว่างที่ subagent ทำงาน เมื่อใช้ Agent), `done` (ยิ้มตาปิดพร้อมประกายดาว 8 วินาทีหลังจบ turn) แล้วกลับเป็น `idle` ระหว่างทำงานส้มจะมองจอ พิมพ์คีย์บอร์ด และเลื่อนเมาส์ ส้มกะพริบตาและมีไอลอยจากแก้วกาแฟ
+- **ระหว่างรอคุณ** ส้มไม่อยู่เฉย: นาทีแรกดันแว่นและล้างหน้า หลังจากนั้นดื่มกาแฟสลับกับบิดขี้เกียจ พอครบ 5 นาทีก็งีบหลับ จนข้อความของคุณปลุกให้สะดุ้งตื่น ถ้างานขั้นเดียวรันนานเกิน 1 นาที ส้มจะจิบกาแฟแต่ไม่หลับ
 - **Context:** % ที่ใช้ไปของ context, จำนวน token เทียบทั้งหมด, แถบที่ยืดตามความกว้างของ pane (แต่ละหมวดตามสี, autocompact buffer, พื้นที่ว่าง), token ที่เพิ่มในรอบล่าสุด, ระยะที่เหลือก่อน auto-compact และตารางแยกตามหมวด หัวข้อเปลี่ยนเป็นสีเหลืองที่ 70% และสีแดงที่ 85% ตั้งแต่ 85% หรือเมื่อถึงเวลา auto-compact ส้มจะตาโต เหงื่อตก และมี ! สีแดง
 - **Usage limits** (บัญชีแบบ subscription): % ที่ใช้ไปของรอบ 5 ชั่วโมงและ 7 วัน พร้อมเวลารีเซ็ต ถ้าบัญชีไม่มีข้อมูลนี้ส่วนนี้จะถูกซ่อน
 - **Session cost:** ค่าใช้จ่ายของ session นี้จนถึงตอนนี้ตามราคา API ปกติ เป็นตัวเลขเดียวกับ `/cost` สำหรับบัญชี subscription นี่ไม่ใช่ยอดที่ถูกเรียกเก็บจริง และ pane จะบอกไว้ใต้ตัวเลข ถ้าไม่มีตัวเลขนี้จะถูกซ่อน
@@ -171,9 +174,10 @@ pane จะเปิดเองเมื่อเริ่ม session ถ้า
 ## พัฒนาต่อ
 
 - `hooks/register.tsx`: hook, state และการวาด pane ส่วน `hooks/text.ts` คือข้อความใน pane แต่ละภาษา และ `types/index.d.ts` คือ contract ของ state
-- `hooks/sprite.ts`: ชั้นภาพ SVG ที่สร้างอัตโนมัติ สร้างใหม่จาก `assets/office-cat.png` ด้วย `python3 tools/build_sprite.py [--debug <dir>]` (ต้องมี Pillow) ถ้าจะแก้ท่า ให้แก้ในสคริปต์ ไม่ใช่ใน `sprite.ts`
+- `hooks/wait.ts`: รอนานเท่าไรแล้วเล่นท่าไหน
+- `hooks/sprite.ts`: ภาพของแต่ละท่าที่สร้างอัตโนมัติ สร้างใหม่จาก `assets/office-cat.png` ด้วย `python3 tools/build_sprite.py [--debug <dir>]` (ต้องมี Pillow) ถ้าจะแก้ท่า ให้แก้ในสคริปต์ ไม่ใช่ใน `sprite.ts` ส่วน `tools/som_motion.py` จัดท่าส้มทีละเฟรมจากภาพที่ตัดเป็นชิ้น
 - `hooks/pane.test.tsx`: วาด pane บนทุก surface ด้วยสถิติจำลอง
-- `tools/make_demo_gif.py`: สร้าง `assets/demo.gif` จากชั้นภาพชุดเดียวกับที่ pane วาด (ต้องมี Pillow และ Playwright)
+- `tools/make_demo_gif.py`: สร้าง `assets/demo.gif` จากภาพชุดเดียวกับที่ pane วาด (ต้องมี Pillow และ Playwright)
 - `assets/office-cat.png`: ภาพต้นฉบับของส้ม สร้างด้วยเครื่องมือสร้างภาพ AI
 
 ```
@@ -191,11 +195,11 @@ npx -p typescript tsc -p .
 ส้มสร้างจาก `assets/office-cat.png` และ `characters/som.json` ถ้าจะใช้ภาพของคุณเอง ให้ fork repository นี้ แล้ว:
 
 1. วาดหรือสร้างภาพตัวละครนั่งที่โต๊ะ เป็นภาพสี่เหลี่ยมจัตุรัสพื้นหลังโปร่งใส ภาพจะถูกย่อเป็น 128 × 128 จึงควรเรียบและชัด วางไว้ใน `assets/`
-2. คัดลอก `characters/som.json` เป็น `characters/<ชื่อ>.json` แล้วแก้ `image` กำหนดตา: `left` และ `right` คือมุมซ้ายบนของตาแต่ละข้างในตาราง 128 (กล่องขนาด 8 × 7) `skin` คือสีผิวรอบตา `ink` คือสีลูกตา `lens` คือสีที่เติมช่องว่างเมื่อตามองไปทางขวา (`look` คือจำนวน pixel ถ้า `0` ตาจะไม่ขยับ) ส่วน `paws` คือกล่องของมือบนคีย์บอร์ด มือบนเมาส์ และตัวเมาส์ หรือใส่ `null` ถ้าไม่ให้มือขยับ
+2. คัดลอก `characters/som.json` เป็น `characters/<ชื่อ>.json` แก้ `image` และลบ `motion` ออก (ท่าเฉพาะของส้มที่ตัดตามภาพของส้ม ตัวละครของคุณจะใช้ภาพนิ่งที่มือ ตา และภาพซ้อนขยับได้) แล้วกำหนดตา: `left` และ `right` คือมุมซ้ายบนของตาแต่ละข้างในตาราง 128 (กล่องขนาด 8 × 7) `skin` คือสีผิวรอบตา `ink` คือสีลูกตา `lens` คือสีที่เติมช่องว่างเมื่อตามองไปทางขวา (`look` คือจำนวน pixel ถ้า `0` ตาจะไม่ขยับ) ส่วน `paws` คือกล่องของมือบนคีย์บอร์ด มือบนเมาส์ และตัวเมาส์ หรือใส่ `null` ถ้าไม่ให้มือขยับ
 3. สร้างและตรวจ: `python3 tools/build_sprite.py --character characters/<ชื่อ>.json --debug /tmp/poses` แล้วเปิดไฟล์ SVG ใน `/tmp/poses` ด้วย browser ถ้าส่วนประกอบไหนอยู่ผิดที่ ให้ขยับด้วย `offsets` (หน่วยเป็น pixel: `bubble`, `magnifier`, `keys`, `screen`, `led`, `sparkles`, `plane`, `sweat`, `exclaim`, `steam`) แล้วสร้างใหม่
 4. รัน `claude plugin test .` แล้ว `claude --plugin-dir .` เพื่อดูใน pane และ `python3 tools/make_demo_gif.py --character characters/<ชื่อ>.json` เพื่อสร้าง GIF ของคุณเอง
 
-SVG รวมควรเล็ก: ตอนสร้างจะพิมพ์ `pane total chars` ออกมา ราว 110k วาดใน pane ของแอป Desktop ได้ ถ้าภาพมีสีหรือรายละเอียดมากตัวเลขจะสูงขึ้น
+แต่ละภาพต้องไม่เกิน 131,072 ตัวอักษร ซึ่งเป็นขนาดสูงสุดของ `Svg` หนึ่งภาพ ถ้าเกิน การสร้างจะหยุดและแจ้งให้ทราบ
 
 ## แก้ปัญหา
 
@@ -205,7 +209,7 @@ SVG รวมควรเล็ก: ตอนสร้างจะพิมพ�
 - **ไม่มี Usage limits:** มีเฉพาะบัญชี subscription ที่มีรอบ 5 ชั่วโมงและ 7 วัน บัญชีที่ไม่มีรอบเหล่านี้ (เช่น Enterprise) จะแสดง Monthly spend แทนได้
 - **ไม่มี Monthly spend:** ต้อง sign-in กับ Anthropic โดยตรงและเปิด extra usage ไว้ และจะขึ้นหลัง turn แรกจบ ถ้า login ผ่าน Bedrock, Vertex หรือ gateway จะไม่แสดง
 
-ข้อควรรู้ถ้าจะแก้ pane: ขนาดของ Box นับเป็นช่องตัวอักษร ไม่ใช่ pixel; pane รับความกว้างแบบ `%` เฉพาะจำนวนเต็ม และ `flexGrow` ไม่เกิน 10000 ถ้ามี prop ใดถูกปฏิเสธ pane จะไม่วาดทั้งหมด; ขนาด SVG รวมควรเล็ก (ราว 110k ตัวอักษรวาดได้ แต่ 430k ไม่ได้); การเปลี่ยน `source` ของ `Svg` แบบ interactive ทำให้ frame โหลดใหม่และกะพริบ จึงวาดทุกท่าค้างไว้แล้วสลับแค่ `display`; ทุกชั้นภาพต้องจัดกึ่งกลางในแถวเดียวกัน ไม่อย่างนั้นจะเหลื่อมกัน
+ข้อควรรู้ถ้าจะแก้ pane: ขนาดของ Box นับเป็นช่องตัวอักษร ไม่ใช่ pixel; pane รับความกว้างแบบ `%` เฉพาะจำนวนเต็ม และ `flexGrow` ไม่เกิน 10000 ถ้ามี prop ใดถูกปฏิเสธ pane จะไม่วาดทั้งหมด; `Svg` แบบ interactive ตัด `<image>` และภาพ `data:` ทิ้ง จึงวาดแมวโดยไม่ใช้ `isInteractive` เป็นภาพธรรมดาซึ่ง SMIL ยังเล่นได้; `source` ใหม่จะเริ่มแอนิเมชันจากเฟรมแรก
 
 ## ความเป็นส่วนตัว
 

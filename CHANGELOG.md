@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 — 2026-12-22
+
+- **Som moves.** The same picture, now posed frame by frame: he breathes, glances around, twitches an ear, types and slides the mouse.
+- **Waiting has a story:** in the first minute he pushes his glasses up and washes his face; after it he drinks his coffee and stretches by turns; after five minutes he nods off. Your next message startles him awake.
+- **A step that runs for over a minute** gets a sip of coffee each minute. He never sleeps on the job.
+- The mug's handle now faces Som.
+- The pane draws one picture per state (the largest about 23k characters) in place of a stack of ten layers. It is drawn as an image: the desktop's interactive frame drops PNG frames.
+- Your own character still works, with the still picture and overlays as before; the scenes are Som's alone.
+
 ## 0.3.3 — 2026-11-01
 
 - Fix: 0.3.2 drew Som as a black silhouette (a doubled quote in every colour of the picture). The build now checks each layer is well-formed SVG, and a test checks the attributes.
